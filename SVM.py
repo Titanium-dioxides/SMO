@@ -326,7 +326,7 @@ class SVM:
 
         else:
             if m > 2:
-                print("警告: 数据维度 > 2，正在绘制前两个特征的 2D 切片 (其余特征固定为均值)。")
+                print(" 数据维度 > 2，正在绘制前两个特征的 2D 切片 (其余特征固定为均值)。")
             
             # 提取前两维用于绘图
             x0_min, x0_max = X[:, 0].min() - 1, X[:, 0].max() + 1
@@ -374,7 +374,54 @@ class SVM:
                 plt.close()
 
         return ax
+    def get_support_vector_count(self) -> int:
+        """获取支持向量的个数"""
+        if self.alpha is None:
+            return 0
+        # alpha 大于一个极小值的样本即为支持向量
+        return int(np.sum(self.alpha > self.tol))
 
+    def get_training_accuracy(self) -> float:
+        """计算模型在训练集上的精度"""
+        if self.X is None:
+            raise RuntimeError("模型未训练，无法计算训练精度")
+        predictions = self.predict(self.X)
+        return float(np.mean(predictions == self.Y))
+
+    def get_testing_accuracy(self, X_test: np.ndarray, Y_test: np.ndarray) -> float:
+        """计算模型在测试集上的精度"""
+        if self.X is None:
+            raise RuntimeError("模型未训练，无法计算测试精度")
+        predictions = self.predict(X_test)
+        return float(np.mean(predictions == Y_test))
+
+    def get_performance(self, X_test = None, Y_test = None) -> dict:
+        """
+        综合获取模型性能指标，并打印报告
+        如果提供了 X_test 和 Y_test，则会计算并包含测试精度
+        """
+        sv_count = self.get_support_vector_count()
+        train_acc = self.get_training_accuracy()
+        total_samples = self.n
+
+        performance = {
+            "总样本数": total_samples,
+            "支持向量数": sv_count,
+            "支持向量占比": f"{sv_count/total_samples:.2%}" if total_samples > 0 else "N/A",
+            "训练精度": f"{train_acc:.4f}"
+        }
+        print("       SVM Model Performance       ")
+
+        print(f"总样本数 : {total_samples}")    
+        print(f"支持向量数 : {sv_count} ({performance['支持向量占比']})")
+        print(f"训练精度      : {train_acc:.4f}")
+
+        if X_test is not None and Y_test is not None:
+            test_acc = self.get_testing_accuracy(X_test, Y_test)
+            performance["测试精度"] = f"{test_acc:.4f}"
+            print(f"测试精度       : {test_acc:.4f}")
+        
+        return performance
 
 if __name__ == "__main__":
     import polars as pl
