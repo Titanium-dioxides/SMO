@@ -259,9 +259,121 @@ class SVM:
         instance._precompute_gram_matrix_()
         
         return instance
+    def decision(self, X_test):
+        sv_idx = self.support_vector_indices
+        sv_alphas = self.alpha[sv_idx]
+        sv_Y = self.Y[sv_idx]
+        sv_X = self.X[sv_idx]
+        m_test = X_test.shape[0]
+        decision_values = np.zeros(m_test)
         
-    
+        for i in range(m_test):
+            f = 0
+            for j in range(len(sv_alphas)):
+                f += sv_alphas[j] * sv_Y[j] * self.kernel_function(sv_X[j], X_test[i])
+            f += self.b
+            decision_values[i] = f
+            
+        return decision_values
+    def get_support_vector(self):
+        return self.X[self.support_vector_indices]
+    def plot_decision_boundary(self, ax=None, save_path: str|None = None, title="SVM Decision Boundary"):
+        # 绘制 SVM 的决策边界、间隔边界和支持向量
+        if self.X is None:
+            raise RuntimeError("模型未训练，无法绘图")
+        X = self.X
+        Y = self.Y
+        m = self.m
 
+        # 区分两类样本
+        class_pos = X[Y == 1]
+        class_neg = X[Y == -1]
+
+        # 获取支持向量索引
+        sv_idx = self.alpha > 1e-7
+
+        if ax is None:
+            fig, ax = plt.subplots(1, 1, figsize=(8, 6))
+
+   
+        # 一维数据 
+
+        if m == 1:
+            ax.scatter(class_pos[:, 0], np.zeros(len(class_pos)), marker='o', c='b', label='Class +1', zorder=3)
+            ax.scatter(class_neg[:, 0], np.zeros(len(class_neg)), marker='s', c='r', label='Class -1', zorder=3)
+            ax.scatter(X[sv_idx, 0], np.zeros(np.sum(sv_idx)), s=150, facecolors='none', edgecolors='k', linewidths=2, label='Support Vectors', zorder=4)
+
+            # 画决策函数曲线
+            x_min, x_max = X[:, 0].min() - 1, X[:, 0].max() + 1
+            x_plot = np.linspace(x_min, x_max, 200).reshape(-1, 1)
+            f_plot = self.decision(x_plot)
+
+            ax.plot(x_plot, f_plot, 'g-', label='f(x)')
+            ax.axhline(0, color='k', linestyle='-', linewidth=1) # f(x) = 0
+            ax.axhline(1, color='gray', linestyle='--', linewidth=1) # f(x) = +1
+            ax.axhline(-1, color='gray', linestyle='--', linewidth=1) # f(x) = -1
+            
+            ax.set_xlabel("Feature x")
+            ax.set_ylabel("Decision Value f(x)")
+            ax.set_title(title)
+            ax.legend()
+            if save_path is not None:
+                plt.savefig(save_path)
+                plt.close()
+
+
+        # 二维及以上数据
+
+        else:
+            if m > 2:
+                print("警告: 数据维度 > 2，正在绘制前两个特征的 2D 切片 (其余特征固定为均值)。")
+            
+            # 提取前两维用于绘图
+            x0_min, x0_max = X[:, 0].min() - 1, X[:, 0].max() + 1
+            x1_min, x1_max = X[:, 1].min() - 1, X[:, 1].max() + 1
+            
+            # 生成网格
+            xx0, xx1 = np.meshgrid(np.arange(x0_min, x0_max, 0.05),
+                                   np.arange(x1_min, x1_max, 0.05))
+            
+            # 构造预测用的网格点矩阵
+            grid_points_2d = np.c_[xx0.ravel(), xx1.ravel()]
+            
+            # 如果是多维数据，需要补齐其余维度的均值
+            if m > 2:
+                other_dims_mean = X[:, 2:].mean(axis=0)
+                other_dims_grid = np.tile(other_dims_mean, (grid_points_2d.shape[0], 1))
+                grid_points_full = np.hstack([grid_points_2d, other_dims_grid])
+            else:
+                grid_points_full = grid_points_2d
+
+            # 计算网格上的决策函数值
+            Z = self.decision(grid_points_full)
+            Z = Z.reshape(xx0.shape)
+
+            # 1. 画背景颜色 (分类区域)
+            ax.contourf(xx0, xx1, Z, levels=[-100, 0, 100], colors=['#FFAAAA', '#AAAAFF'], alpha=0.4)
+
+            # 2. 画决策超平面 (f(x) = 0) 和 间隔边界 (f(x) = ±1)
+            ax.contour(xx0, xx1, Z, levels=[0], colors='k', linestyles='-', linewidths=2)
+            ax.contour(xx0, xx1, Z, levels=[-1, 1], colors='gray', linestyles='--', linewidths=1.5)
+
+            # 3. 画两类样本点
+            ax.scatter(class_pos[:, 0], class_pos[:, 1], marker='o', c='b', label='Class +1', zorder=3)
+            ax.scatter(class_neg[:, 0], class_neg[:, 1], marker='s', c='r', label='Class -1', zorder=3)
+
+            # 4. 标记支持向量 (用空心圆圈出)
+            ax.scatter(X[sv_idx, 0], X[sv_idx, 1], s=150, facecolors='none', edgecolors='k', linewidths=2, label='Support Vectors', zorder=4)
+
+            ax.set_xlabel("Feature 0")
+            ax.set_ylabel("Feature 1")
+            ax.set_title(title)
+            ax.legend()
+            if save_path is not None:
+                plt.savefig(save_path)
+                plt.close()
+
+        return ax
 
 
 if __name__ == "__main__":
