@@ -2,30 +2,35 @@ from tkinter import NO
 import numpy as np
 import matplotlib.pyplot as plt
 import polars as pl
+import json
 
 class SVM:
-    def __init__(self, X, Y, is_soft=True, kernel='linear', C=1.0, xi=0.001, gamma=0.10, 
-                 kernel_fun=lambda x,y: np.dot(x,y), degree=2, tol=0.001) -> None:
+    def __init__(self, X, Y, is_soft=True, kernel='linear', C=1.0, gamma=0.10, coef0=0.0,
+                 kernel_fun=lambda x,y: np.dot(x,y), degree=2, tol=0.001,max_iter=10000) -> None:
         self.X = X
         self.Y = Y
         self.n, self.m = self.X.shape # n:样本数 m:特征数
+        self.max_iter = max_iter # 最大迭代次数
 
         self.b = 0.0
         self.is_soft = is_soft # 是否软间隔
         self.C = C if is_soft else np.inf # 软间隔参数
-        self.xi = xi if is_soft else 0.0 # 核函数常数项(coef0)，而非松弛变量
+        self.coef0 =  coef0 # 核函数常数项(coef0)
         self.kernel = kernel # 核函数
         self.alpha = np.zeros(self.n)
         self.tol = tol
         self.support_vector_indices= None
+        self.gamma = gamma
+        self.degree = degree
+
         if kernel == 'linear':
             self.kernel_function = lambda x,y: np.dot(x,y)
         elif kernel == 'rbf':
             self.kernel_function = lambda x,y: np.exp(-gamma*np.linalg.norm(x-y)**2)
         elif kernel == 'sigmoid':
-            self.kernel_function = lambda x,y: np.tanh(gamma*np.dot(x,y)+xi)
+            self.kernel_function = lambda x,y: np.tanh(gamma*np.dot(x,y)+coef0)
         elif kernel == 'poly':
-            self.kernel_function = lambda x,y: (gamma*np.dot(x,y)+xi)**degree
+            self.kernel_function = lambda x,y: (gamma*np.dot(x,y)+coef0)**degree
         else:
             self.kernel_function = kernel_fun
     def _precompute_gram_matrix_(self):
@@ -166,12 +171,122 @@ class SVM:
             print(f"在 {max_iter}次迭代后未收敛，终止")
             
     def fit(self):
-        self.SMO()
+        self._precompute_gram_matrix_()
+        self.SMO(max_iter=self.max_iter)
         kkt_list = [self.KKT_tolerance(i) for i in range(self.n)]
         print(f"最终最大KKT违反程度:", np.max(kkt_list))
         #存储关于每一个样本的alpha值，如果alpha值为0，说明该样本不是支持向量，否则是支持向量
         self.alpha_list = self.alpha.tolist()
-        self.support_vector_indices = np.where(self.alpha_list > 0)[0]
+        self.support_vector_indices = [i for i in range(self.n) if self.alpha_list[i] > self.tol]
+
+    def predict(self, X_test):
+        # 提取支持向量（alpha > 0 的点）
+            
+        sv_alphas = self.alpha[self.support_vector_indices]
+        sv_Y = self.Y[self.support_vector_indices]
+        sv_X = self.X[self.support_vector_indices]
+
+        m_test = X_test.shape[0]
+        predictions = np.zeros(m_test)
+        
+        for i in range(m_test):
+            f = 0
+            for j in range(len(sv_alphas)):
+                # 只需用支持向量计算核函数
+                f += sv_alphas[j] * sv_Y[j] * self.kernel_function(sv_X[j], X_test[i])
+            f += self.b
+            predictions[i] = 1 if f >= 0 else -1
+            
+        return predictions
+
+    def save(self, filepath: str):
+        """将模型参数保存为 JSON 文件"""
+        if self.X is None:
+            raise RuntimeError("模型未训练，无法保存")
+
+        sv_idx = [i for i in range(self.n) if self.alpha[i] > self.tol]
+        
+        # 构建可序列化的字典 (关键：将 numpy 类型转为 python 原生类型)
+        model_data = {
+            "hyperparams": {
+                "C": float(self.C) if self.is_soft else float(self.C), 
+                "kernel": self.kernel,
+                "gamma": float(self.gamma),
+                "coef0": float(self.coef0),
+                "degree": int(self.degree),
+                "is_soft": bool(self.is_soft)
+            },
+            "trained_params": {
+                "b": float(self.b),
+                "alphas": self.alpha[sv_idx].tolist(), # ndarray -> list
+                "Y_sv": self.Y[sv_idx].tolist(),
+                "X_sv": self.X[sv_idx].tolist()        # 2D ndarray -> list of lists
+            }
+        }
+        
+        with open(filepath, 'w', encoding='utf-8') as f:
+            json.dump(model_data, f, indent=4)
+        print(f"Model 保存到 {filepath}")
+    @classmethod
+    def load(cls, X, Y, filepath: str) -> 'SVM':
+        """从 JSON 文件加载模型参数"""
+        with open(filepath, 'r', encoding='utf-8') as f:
+            model_data = json.load(f)
+            
+        hp = model_data["hyperparams"]
+        tp = model_data["trained_params"]
+        
+        # 将列表转回 numpy 数组
+        X_sv = np.array(tp["X_sv"])
+        Y_sv = np.array(tp["Y_sv"])
+        
+        # 实例化 SVM (用支持向量代替全量数据，这样预测时计算量小)
+        instance = cls(
+            X=X_sv, Y=Y_sv, 
+            is_soft=hp["is_soft"], 
+            kernel=hp["kernel"],
+            C=hp["C"], 
+            gamma=hp["gamma"], 
+            coef0=hp["coef0"], 
+            degree=hp["degree"]
+        )
+        
+        # 恢复训练得到的参数
+        instance.b = float(tp["b"])
+        instance.alpha = np.array(tp["alphas"])
+
+        # 必须重新计算支持向量间的 Gram 矩阵，predict 中的 E 计算依赖它
+        instance._precompute_gram_matrix_()
+        
+        return instance
+        
+    
 
 
 
+if __name__ == "__main__":
+    import polars as pl
+    df = pl.read_csv("wine_qulity/winequality-red.csv", separator=";")
+    #取前50条数据
+    df = df.head(50)
+    X = df[:, :-1].to_numpy()
+    Y = df[:, -1].to_numpy().astype(float)
+    
+    # 划分数据集,Y中大于6为1，小于等于6为-1
+    Y = np.where(Y > 6, 1, -1)
+    
+    # 划分数据集
+    from utils.train_test_split import train_test_split
+
+    X_train, X_test, Y_train, Y_test = train_test_split(X, Y, test_size=0.2, random_state=42)
+    
+    # 实例化 SVM
+    svm = SVM(X_train, Y_train, C=1.0, kernel="rbf",max_iter=10000)
+    # 训练模型
+    svm.fit()
+    # 预测测试集
+    Y_pred = svm.predict(X_test)
+    svm.save("SVM_MODEL/ wine_model.json")
+    # 评估模型
+    accuracy = np.mean(Y_pred == Y_test)
+    print(f"测试集准确率: {accuracy:.4f}")
