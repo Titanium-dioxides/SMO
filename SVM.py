@@ -1,18 +1,20 @@
 import numpy as np
 
 class SVM:
-    def __init__(self,X,Y,is_soft=True,kernel='linear',C=1.0,xi=0.001,gamma=0.10,kernel_fun = lambda x,y: np.dot(x,y),degree=2) -> None:
+    def __init__(self, X, Y, is_soft=True, kernel='linear', C=1.0, xi=0.001, gamma=0.10, 
+                 kernel_fun=lambda x,y: np.dot(x,y), degree=2, tol=0.001) -> None:
         self.X = X
         self.Y = Y
-        self.n,self.m = self.X.shape # n:样本数 m:特征数
-        self.omega = np.zeros(self.m)
-        self.b = 0
+        self.n, self.m = self.X.shape # n:样本数 m:特征数
+
+        self.b = 0.0
         self.is_soft = is_soft # 是否软间隔
         self.C = C if is_soft else np.inf # 软间隔参数
-        self.xi = xi if is_soft else 0.0 # 松弛变量
+        self.xi = xi if is_soft else 0.0 # 核函数常数项(coef0)，而非松弛变量
         self.kernel = kernel # 核函数
         self.alpha = np.zeros(self.n)
-        self.kernel_function = None
+        self.tol = tol
+        
         if kernel == 'linear':
             self.kernel_function = lambda x,y: np.dot(x,y)
         elif kernel == 'rbf':
@@ -24,18 +26,131 @@ class SVM:
         else:
             self.kernel_function = kernel_fun
         
+    def select_j(self, index_i, E_list):
+        n = len(E_list)
+        max_step = -1  # 存储最大的 |E_i - E_j|
+        best_j = -1    # 存储最优j
+        
+        # 优先遍历选择非边界样本 (0 < alpha < C)
+        non_bound_indices = [j for j in range(n) if j != index_i and 0 < self.alpha[j] < self.C]
+        
+        if non_bound_indices:
+            for j in non_bound_indices:
+                current_step = abs(E_list[index_i] - E_list[index_j])  
+                if current_step > max_step:
+                    max_step = current_step
+                    best_j = j
+            if best_j != -1:
+                return best_j
 
+        # 若无非边界样本或未找到，遍历所有样本
+        all_indices = [j for j in range(n) if j != index_i]
+        for j in all_indices:
+            current_step = abs(E_list[index_i] - E_list[j])
+            if current_step > max_step:
+                max_step = current_step
+                best_j = j
+        return best_j
 
-    def KKT(self,index):
-        return (1-self.xi-self.Y[index]*np.dot(self.omega,self.X[index]))
-    def SMO(self):
-        kkt_list = [self.KKT(i) for i in range(self.n)]
-        sorted_index = np.argsort(kkt_list)
-        index_i = sorted_index[-1]
-        index_j = sorted_index[-2]
-        if self.Y[index_i]*self.Y[index_j] > 0:
+    def E(self, idx):
+        f = 0
+        for j in range(self.n):
+            f += self.alpha[j] * self.Y[j] * self.kernel_function(self.X[j], self.X[idx])
+        f += self.b
+        # 标准SVM误差定义 E = f(x) - y
+        return f - self.Y[idx]
+
+    def KKT_tolerance(self, index):
+        y_i = self.Y[index]
+        f_i = 0.0
+        for j in range(self.n):
+            f_i += self.alpha[j] * self.Y[j] * self.kernel_function(self.X[j], self.X[index])
+        f_i += self.b
+        r = y_i * f_i  # y_i * f_i 的值
+        
+        # 计算KKT条件的违反程度，而非强行计算 |y_i*f_i - 1|
+        if self.alpha[index] <= 0:
+            # alpha = 0 时，要求 y_i*f_i >= 1。若满足则违反度为0，否则为 1 - r
+            return max(0, 1 - r)
+        elif self.alpha[index] >= self.C:
+            # alpha = C 时，要求 y_i*f_i <= 1。若满足则违反度为0，否则为 r - 1
+            return max(0, r - 1)
+        else:
+            # 0 < alpha < C 时，要求 y_i*f_i = 1。违反度为 |r - 1|
+            return abs(r - 1)
+
+    def SMO(self, max_iter=1000):
+        for iteration in range(max_iter):
+            kkt_list = [self.KKT_tolerance(i) for i in range(self.n)]
+            
+            # 所有样本的KKT违反程度都小于容忍度，算法收敛
+            if np.max(kkt_list) < self.tol:
+                print(f"Converged at iteration {iteration}")
+                break
+                
+            E_list = [self.E(i) for i in range(self.n)]
+            sorted_index = np.argsort(kkt_list)
+            index_i = sorted_index[-1] # 选取违反KKT条件最严重的作为第一个变量
+            
+            index_j = self.select_j(index_i, E_list)
+            if index_j == -1:
+                continue # 找不到合适的第二个变量
+
+            Y_i = self.Y[index_i]
+            Y_j = self.Y[index_j]
+            
+            # 计算上下界 L 和 H
+            if Y_i * Y_j > 0:
+                L = max(0, self.alpha[index_i] + self.alpha[index_j] - self.C)
+                H = min(self.C, self.alpha[index_i] + self.alpha[index_j])
+            else:
+                L = max(0, self.alpha[index_j] - self.alpha[index_i])
+                H = min(self.C, self.alpha[index_j] - self.alpha[index_i] + self.C)
+            
+            if L >= H:
+                continue # 上下界异常，无法优化此对
+
+            Kii = self.kernel_function(self.X[index_i], self.X[index_i])
+            Kjj = self.kernel_function(self.X[index_j], self.X[index_j])
+            Kij = self.kernel_function(self.X[index_i], self.X[index_j])
+            
+            # 计算 eta (目标函数二阶导数)
+            eta = Kii + Kjj - 2 * Kij
+            if eta <= 0:
+                continue # eta必须大于0，否则跳过
+
+            alpha_i_old = self.alpha[index_i]
+            alpha_j_old = self.alpha[index_j]
+
+            # 使用标准SMO解析解公式更新 alpha_j
+            temp = alpha_j_old + Y_j * (E_list[index_i] - E_list[index_j]) / eta
+            new_alphaj = np.clip(temp, L, H)
+
+            # 根据等式约束更新 alpha_i (不需要用L,H裁剪，只需保证在[0,C]之间防止浮点溢出)
+            new_alphaai = alpha_i_old + Y_i * Y_j * (alpha_j_old - new_alphaj)
+            new_alphaai = np.clip(new_alphaai, 0, self.C)
+
+            delta_alpha_i = new_alphaai - alpha_i_old
+            delta_alpha_j = new_alphaj - alpha_j_old
+
+            # 根据支持向量位置决定偏置b的更新方式
+            b1_new = self.b - E_list[index_i] - Y_i * delta_alpha_i * Kii - Y_j * delta_alpha_j * Kij
+            b2_new = self.b - E_list[index_j] - Y_i * delta_alpha_i * Kij - Y_j * delta_alpha_j * Kjj
+
+            if 0 < new_alphaai < self.C:
+                self.b = b1_new
+            elif 0 < new_alphaj < self.C:
+                self.b = b2_new
+            else:
+                self.b = (b1_new + b2_new) / 2
+
+            self.alpha[index_i] = new_alphaai
+            self.alpha[index_j] = new_alphaj
             
         else:
-            self.alpha[index_i] = self.KKT(index_i)
-            self.alpha[index_j] = self.KKT(index_j)
+            print(f"Reached max iterations ({max_iter}), stopped.")
+            
     def fit(self):
+        self.SMO()
+        kkt_list = [self.KKT_tolerance(i) for i in range(self.n)]
+        print("Final max KKT violation:", np.max(kkt_list))
