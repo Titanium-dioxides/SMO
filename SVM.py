@@ -1,4 +1,7 @@
+from tkinter import NO
 import numpy as np
+import matplotlib.pyplot as plt
+import polars as pl
 
 class SVM:
     def __init__(self, X, Y, is_soft=True, kernel='linear', C=1.0, xi=0.001, gamma=0.10, 
@@ -14,7 +17,7 @@ class SVM:
         self.kernel = kernel # 核函数
         self.alpha = np.zeros(self.n)
         self.tol = tol
-        
+        self.support_vector_indices= None
         if kernel == 'linear':
             self.kernel_function = lambda x,y: np.dot(x,y)
         elif kernel == 'rbf':
@@ -25,8 +28,20 @@ class SVM:
             self.kernel_function = lambda x,y: (gamma*np.dot(x,y)+xi)**degree
         else:
             self.kernel_function = kernel_fun
+    def _precompute_gram_matrix_(self):
+
+        # 计算Gram矩阵
+        self.K = np.zeros((self.n, self.n))
+        for i in range(self.n):
+            for j in range(i, self.n):
+                self.K[i, j] = self.kernel_function(self.X[i], self.X[j])
+                self.K[j, i] = self.K[i, j]
+        
         
     def select_j(self, index_i, E_list):
+        #启发式选择第二个样本，使 |E_i - E_j| 最大
+        # 优先遍历选择非边界样本 (0 < alpha < C)
+        # 若无非边界样本或未找到，遍历所有样本
         n = len(E_list)
         max_step = -1  # 存储最大的 |E_i - E_j|
         best_j = -1    # 存储最优j
@@ -36,7 +51,7 @@ class SVM:
         
         if non_bound_indices:
             for j in non_bound_indices:
-                current_step = abs(E_list[index_i] - E_list[index_j])  
+                current_step = abs(E_list[index_i] - E_list[j])  
                 if current_step > max_step:
                     max_step = current_step
                     best_j = j
@@ -55,7 +70,7 @@ class SVM:
     def E(self, idx):
         f = 0
         for j in range(self.n):
-            f += self.alpha[j] * self.Y[j] * self.kernel_function(self.X[j], self.X[idx])
+            f += self.alpha[j] * self.Y[j] * self.K[j, idx]
         f += self.b
         # 标准SVM误差定义 E = f(x) - y
         return f - self.Y[idx]
@@ -64,7 +79,7 @@ class SVM:
         y_i = self.Y[index]
         f_i = 0.0
         for j in range(self.n):
-            f_i += self.alpha[j] * self.Y[j] * self.kernel_function(self.X[j], self.X[index])
+            f_i += self.alpha[j] * self.Y[j] * self.K[j, index]
         f_i += self.b
         r = y_i * f_i  # y_i * f_i 的值
         
@@ -85,7 +100,7 @@ class SVM:
             
             # 所有样本的KKT违反程度都小于容忍度，算法收敛
             if np.max(kkt_list) < self.tol:
-                print(f"Converged at iteration {iteration}")
+                print(f"在 {iteration}代收敛")
                 break
                 
             E_list = [self.E(i) for i in range(self.n)]
@@ -114,7 +129,7 @@ class SVM:
             Kjj = self.kernel_function(self.X[index_j], self.X[index_j])
             Kij = self.kernel_function(self.X[index_i], self.X[index_j])
             
-            # 计算 eta (目标函数二阶导数)
+            #利用二次函数性质求解极大点，即目标函数二阶导数为0的点
             eta = Kii + Kjj - 2 * Kij
             if eta <= 0:
                 continue # eta必须大于0，否则跳过
@@ -148,9 +163,15 @@ class SVM:
             self.alpha[index_j] = new_alphaj
             
         else:
-            print(f"Reached max iterations ({max_iter}), stopped.")
+            print(f"在 {max_iter}次迭代后未收敛，终止")
             
     def fit(self):
         self.SMO()
         kkt_list = [self.KKT_tolerance(i) for i in range(self.n)]
-        print("Final max KKT violation:", np.max(kkt_list))
+        print(f"最终最大KKT违反程度:", np.max(kkt_list))
+        #存储关于每一个样本的alpha值，如果alpha值为0，说明该样本不是支持向量，否则是支持向量
+        self.alpha_list = self.alpha.tolist()
+        self.support_vector_indices = np.where(self.alpha_list > 0)[0]
+
+
+
