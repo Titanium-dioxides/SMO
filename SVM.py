@@ -93,7 +93,7 @@ class SVM:
             # alpha = 0 时，要求 y_i*f_i >= 1。若满足则违反度为0，否则为 1 - r
             return max(0, 1 - r)
         elif self.alpha[index] >= self.C:
-            # alpha = C 时，要求 y_i*f_i <= 1。若满足则违反度为0，否则为 r - 1
+            # alpha = C 时，y_i*f_i <= 1。若满足则违反度为0，否则为 r - 1
             return max(0, r - 1)
         else:
             # 0 < alpha < C 时，要求 y_i*f_i = 1。违反度为 |r - 1|

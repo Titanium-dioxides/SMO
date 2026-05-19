@@ -80,3 +80,21 @@ average_linear = np.mean([float(result_linear[i]["测试精度"]) for i in range
 average_rbf = np.mean([float(result_rbf[i]["测试精度"]) for i in range(cv)])
 print(average_linear)
 print(average_rbf)
+
+result_linear_sklearn = []
+result_rbf_sklearn = []
+#以下是用sklearn标准的SVM的实现
+from sklearn.svm import SVC
+for i in range(cv):
+    val = folds[i]
+    train = np.concatenate([folds[j] for j in range(cv) if j != i])
+    model_linear = SVC(kernel='linear', C=1.0, tol=1e-3)
+    model_linear.fit(X[train], y[train])
+    result_linear_sklearn.append(model_linear.score(X[val], y[val]))
+    model_rbf = SVC(kernel='rbf', C=1.0, tol=1e-3)
+    model_rbf.fit(X[train], y[train])
+    result_rbf_sklearn.append(model_rbf.score(X[val], y[val]))
+print("-----------------")
+print("sklearn_linear_kernel_decision_boundary")
+print(result_linear_sklearn)
+print(result_rbf_sklearn)

@@ -44,12 +44,13 @@ y = y[idx]
 
 
 
-model_linear = SVM(X, y, is_soft=True, kernel='linear', C=1.0, tol=1e-3)
-model_linear.fit()
+
 model_rbf = SVM(X, y, is_soft=True, kernel='rbf', C=1.0,
-                gamma=1.0, tol=1e-3)
+                gamma=10, tol=1e-3)
 model_rbf.fit()
 
-model_linear.plot_decision_boundary(save_path="./outputs/linear_kernel_decision_boundary.png")
 model_rbf.plot_decision_boundary(save_path="./outputs/rbf_kernel_decision_boundary.png")
+
+#用sklearn的SVM
+
 
